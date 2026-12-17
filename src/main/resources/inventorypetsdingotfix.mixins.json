@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "package": "network.vonix.inventorypetsdingotfix.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "DingotInventoryTickMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

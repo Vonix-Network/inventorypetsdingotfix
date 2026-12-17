@@ -1,0 +1,115 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+version = "${minecraft_version}-${mod_version}"
+group = mod_group_id
+
+base {
+    archivesName = mod_id
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+// Pinned host jar: Inventory Pets 2.2.9 (NeoForge 1.21.1), the exact jar on Boogaloo.
+// The host jar is compileOnly only — never bundled.
+def hostJarSha256 = '76015aaba373cd872ab6f33e2e55d87fcb9dcc4108be9ed9ac2f7c1d46691781'
+def defaultHostJar = file('libs/inventorypets-2.2.9.jar')
+def overrideJar = project.findProperty('inventorypets_jar') ? file(project.findProperty('inventorypets_jar')) : null
+def inventoryPetsJar = overrideJar != null ? overrideJar : defaultHostJar
+
+neoForge {
+    version = project.neo_version
+
+    validateAccessTransformers = true
+
+    runs {
+        server {
+            server()
+            programArgument '--nogui'
+            gameDirectory = project.file('run-server')
+            if (project.hasProperty('selftest')) {
+                jvmArgument '-Dinventorypetsdingotfix.selftest=true'
+            }
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
+dependencies {
+    // The patch targets the audited upstream artifact and never bundles it.
+    compileOnly files(inventoryPetsJar)
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+}
+
+tasks.register('verifyInventoryPetsPin') {
+    doLast {
+        if (!inventoryPetsJar.isFile()) {
+            throw new GradleException("Pinned Inventory Pets jar is missing: ${inventoryPetsJar}")
+        }
+        if (inventoryPetsJar.name != 'inventorypets-2.2.9.jar') {
+            throw new GradleException("Refusing to build against an unrecognised Inventory Pets jar: ${inventoryPetsJar.name}")
+        }
+        def digest = java.security.MessageDigest.getInstance('SHA-256')
+        inventoryPetsJar.withInputStream { input ->
+            byte[] buffer = new byte[65536]
+            int read
+            while ((read = input.read(buffer)) != -1) {
+                digest.update(buffer, 0, read)
+            }
+        }
+        def hash = digest.digest().collect { String.format('%02x', it) }.join()
+        if (hash != hostJarSha256) {
+            throw new GradleException("Inventory Pets pin hash mismatch: ${hash}")
+        }
+        logger.lifecycle("Inventory Pets pin OK: ${inventoryPetsJar} (${inventoryPetsJar.length()} bytes, sha256 ${hash})")
+    }
+}
+
+tasks.named('compileJava') {
+    dependsOn 'verifyInventoryPetsPin'
+}
+
+tasks.named('processResources', ProcessResources).configure {
+    var replaceProperties = [
+            minecraft_version      : minecraft_version,
+            neo_version            : neo_version,
+            neo_version_range      : neo_version_range,
+            loader_version_range   : loader_version_range,
+            inventorypets_version  : inventorypets_version,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+            mod_authors            : mod_authors,
+            mod_description        : mod_description,
+    ]
+    inputs.properties replaceProperties
+    filesMatching(['META-INF/neoforge.mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties + [project: project]
+    }
+}
+
+tasks.named('jar', Jar).configure {
+    manifest {
+        attributes([
+                'Specification-Title'   : mod_id,
+                'Specification-Vendor'  : mod_authors,
+                'Specification-Version' : '1',
+                'Implementation-Title'  : project.name,
+                'Implementation-Version': project.jar.archiveVersion,
+                'Implementation-Vendor' : mod_authors,
+                'MixinConfigs'          : "${mod_id}.mixins.json",
+        ])
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
